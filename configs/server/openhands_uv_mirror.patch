@@ -1,0 +1,35 @@
+diff --git a/openhands-agent-server/openhands/agent_server/docker/Dockerfile b/openhands-agent-server/openhands/agent_server/docker/Dockerfile
+--- a/openhands-agent-server/openhands/agent_server/docker/Dockerfile
++++ b/openhands-agent-server/openhands/agent_server/docker/Dockerfile
+@@ -11,5 +11,6 @@ ARG PORT=8000
+ ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+ ARG UV_INDEX_URL=${UV_DEFAULT_INDEX}
++ARG UV_EXCLUDE_NEWER=false
+ 
+ ####################################################################################
+ # Builder (source mode)
+@@ -31,10 +32,12 @@ FROM python:3.13-bookworm AS builder
+ ARG USERNAME UID GID
+ ARG UV_DEFAULT_INDEX
+ ARG UV_INDEX_URL
++ARG UV_EXCLUDE_NEWER
+ ENV UV_PROJECT_ENVIRONMENT=/agent-server/.venv
+ ENV UV_PYTHON_INSTALL_DIR=/agent-server/uv-managed-python
+ ENV UV_DEFAULT_INDEX=${UV_DEFAULT_INDEX}
+ ENV UV_INDEX_URL=${UV_INDEX_URL}
++ENV UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER}
+ 
+ # uv 0.11.5+ embeds python-build-standalone 20260408 metadata, which is the
+ # first release with the PT_GNU_STACK fix. Pin to 0.11.6 (latest at time of
+diff --git a/openhands-agent-server/openhands/agent_server/docker/build.py b/openhands-agent-server/openhands/agent_server/docker/build.py
+--- a/openhands-agent-server/openhands/agent_server/docker/build.py
++++ b/openhands-agent-server/openhands/agent_server/docker/build.py
+@@ -838,7 +838,7 @@ def build_image(
+     # Docker builds do not inherit the host's package-index environment.
+     # Forward explicitly configured uv indexes so cold Agent Server builds can
+     # use a nearby PyPI mirror.  Defaults remain unchanged when unset.
+-    for env_name in ("UV_DEFAULT_INDEX", "UV_INDEX_URL"):
++    for env_name in ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXCLUDE_NEWER"):
+         env_value = os.environ.get(env_name)
+         if env_value:
+             args += ["--build-arg", f"{env_name}={env_value}"]

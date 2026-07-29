@@ -46,6 +46,33 @@ python -m scripts.prepare_annotations artifacts/trajectories/deepseek_v4_flash_5
 python -m scripts.split_trajectories artifacts/trajectories/deepseek_v4_flash_500 annotations/splits.json
 ```
 
+### Pilot-40 annotation UI
+
+The downloaded pilot trajectories stay under the ignored `data/pilot40/raw/`
+directory. Build the balanced first-pass set (20 contradiction candidates, 10
+repetition candidates, and 10 controls; one window per trajectory) and launch the
+local UI:
+
+```powershell
+python scripts/build_pilot_annotation_set.py data/pilot40/raw annotations/pilot40_windows.json
+python scripts/annotation_server.py
+```
+
+The browser opens at `http://127.0.0.1:8765`. Labels are atomically saved after
+every draft or completed window to `annotations/pilot40_labels.jsonl`. The UI checks
+exact-span provenance and flags logically inconsistent combinations such as
+`contradicts + not_revised + action_dependency=yes` without a
+`continued_after_refutation` label. For the 40-window calibration round, the UI
+shows the exact Claim/Evidence spans selected by the extractor so annotators can
+verify candidates efficiently, but hides the predicted relation, sampling category,
+and behavior label. Formal prevalence sampling remains fully blind.
+
+Review the saved labels from the command line at any time:
+
+```powershell
+python scripts/review_pilot_annotations.py
+```
+
 ## Local extractor
 
 Serve `Qwen/Qwen2.5-Coder-32B-Instruct` through an OpenAI-compatible endpoint and

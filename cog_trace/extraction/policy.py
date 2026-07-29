@@ -42,6 +42,10 @@ class ExtractionPolicy:
         self._estimated_tokens = 0
         return events
 
+    @property
+    def has_buffered_events(self) -> bool:
+        return bool(self._buffer)
+
     @staticmethod
     def _is_edit(event: NormalizedEvent) -> bool:
         command = event.command.lower()

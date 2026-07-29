@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,13 @@ def write_selection(path: Path, instances: list[str]) -> None:
     path.write_text("\n".join(instances) + "\n", encoding="utf-8")
 
 
-def validate_prereqs(llm_config: Path, workspace: str) -> list[str]:
+def validate_prereqs(
+    llm_config: Path,
+    workspace: str,
+    *,
+    docker_health_timeout: int = 60,
+    docker_health_attempts: int = 3,
+) -> list[str]:
     problems: list[str] = []
     if not llm_config.exists():
         problems.append(f"LLM config not found: {llm_config}")
@@ -37,17 +44,28 @@ def validate_prereqs(llm_config: Path, workspace: str) -> list[str]:
     if workspace == "remote" and not os.getenv("RUNTIME_API_KEY"):
         problems.append("RUNTIME_API_KEY is not set for remote workspace.")
     if workspace == "docker":
-        try:
-            subprocess.run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"],
-                check=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=20,
+        last_error: Exception | None = None
+        for attempt in range(docker_health_attempts):
+            try:
+                subprocess.run(
+                    ["docker", "info", "--format", "{{.ServerVersion}}"],
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=docker_health_timeout,
+                )
+                last_error = None
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt + 1 < docker_health_attempts:
+                    time.sleep(5)
+        if last_error is not None:
+            problems.append(
+                "Docker daemon is not ready for docker workspace after "
+                f"{docker_health_attempts} attempts: {last_error}"
             )
-        except Exception as exc:
-            problems.append(f"Docker daemon is not ready for docker workspace: {exc}")
     return problems
 
 
@@ -67,6 +85,12 @@ def main() -> None:
     )
     parser.add_argument("--max-iterations", type=int, default=500)
     parser.add_argument("--num-workers", type=int, default=1)
+    parser.add_argument(
+        "--docker-health-timeout",
+        type=int,
+        default=60,
+        help="Seconds to wait for each Docker daemon health-check attempt.",
+    )
     parser.add_argument("--condenser-max-size", type=int)
     parser.add_argument("--condenser-max-tokens", type=int)
     parser.add_argument("--condenser-max-output-tokens", type=int)
@@ -94,7 +118,22 @@ def main() -> None:
         default="intervene",
         help="Shadow records state only; intervene enables CogTrace context and guards.",
     )
+    parser.add_argument(
+        "--context-policy",
+        choices=["baseline", "contextweaver", "cognitive", "cognitive_v2", "cognitive_v3"],
+        default="baseline",
+        help="Agent context policy. Weaver policies use one big TAO StepNode per tool loop.",
+    )
+    parser.add_argument("--max-parents", type=int, default=3)
+    parser.add_argument("--ancestry-size", type=int, default=5)
     parser.add_argument("--no-cogtrace", action="store_true")
+    parser.add_argument(
+        "--extractor-config",
+        help=(
+            "Optional OpenAI-compatible JSON config for the grounded extractor. "
+            "Defaults to the agent LLM config when CogTrace is enabled."
+        ),
+    )
     parser.add_argument("--dataset", default="princeton-nlp/SWE-bench_Verified")
     parser.add_argument("--split", default="test")
     parser.add_argument("--dry-run", action="store_true")
@@ -104,7 +143,11 @@ def main() -> None:
     if not llm_config.is_absolute():
         llm_config = (Path.cwd() / llm_config).resolve()
 
-    problems = validate_prereqs(llm_config, args.workspace)
+    problems = validate_prereqs(
+        llm_config,
+        args.workspace,
+        docker_health_timeout=args.docker_health_timeout,
+    )
     if problems:
         print("Cannot start online rerun:")
         for problem in problems:
@@ -113,23 +156,30 @@ def main() -> None:
 
     output_dir = Path(args.output_dir).resolve()
     runtime_llm_config = llm_config
-    if args.force_nonstream or args.llm_timeout is not None or args.agent_model:
+    if (
+        args.force_nonstream
+        or args.llm_timeout is not None
+        or args.agent_model
+        or args.context_policy != "baseline"
+    ):
         config = json.loads(llm_config.read_text(encoding="utf-8"))
         if args.agent_model:
             config["model"] = (
-                args.agent_model
-                if "/" in args.agent_model
-                else f"openai/{args.agent_model}"
+                args.agent_model if "/" in args.agent_model else f"openai/{args.agent_model}"
             )
         if args.force_nonstream:
             config["stream"] = False
         if args.llm_timeout is not None:
             config["timeout"] = args.llm_timeout
+        context_windows = {
+            "qwen-128k": 131_072,
+            "qwen-256k": 262_144,
+            "deepseek-512k": 524_288,
+        }
+        config["max_input_tokens"] = context_windows[args.context_profile]
         runtime_llm_config = output_dir / ".runtime_llm_config.json"
         runtime_llm_config.parent.mkdir(parents=True, exist_ok=True)
-        runtime_llm_config.write_text(
-            json.dumps(config, indent=2), encoding="utf-8"
-        )
+        runtime_llm_config.write_text(json.dumps(config, indent=2), encoding="utf-8")
     selection_path = output_dir / "selected_instances.txt"
     write_selection(selection_path, args.instances)
 
@@ -172,11 +222,27 @@ def main() -> None:
     else:
         env["COGTRACE_ONLINE"] = "1"
         env["COGTRACE_MODE"] = args.mode
+        env["COGTRACE_CONTEXT_POLICY"] = args.context_policy
+        env["WEAVER_MAX_PARENTS"] = str(args.max_parents)
+        env["WEAVER_ANCESTRY_SIZE"] = str(args.ancestry_size)
         env["COGTRACE_CONTEXT_PROFILE"] = args.context_profile
         if args.cogtrace_state_tokens is not None:
             env["COGTRACE_STATE_TOKENS"] = str(args.cogtrace_state_tokens)
         if args.cogtrace_recent_tokens is not None:
             env["COGTRACE_RECENT_EVENT_TOKENS"] = str(args.cogtrace_recent_tokens)
+        extractor_config_path = (
+            Path(args.extractor_config).resolve() if args.extractor_config else runtime_llm_config
+        )
+        extractor_config = json.loads(extractor_config_path.read_text(encoding="utf-8"))
+        extractor_model = str(extractor_config.get("model", ""))
+        # OpenHands uses LiteLLM provider prefixes; the direct compatible API
+        # expects only the provider's model identifier.
+        if extractor_model.startswith("openai/"):
+            extractor_model = extractor_model.removeprefix("openai/")
+        env["COGTRACE_EXTRACTOR_BASE_URL"] = str(extractor_config.get("base_url", "")).rstrip("/")
+        env["COGTRACE_EXTRACTOR_MODEL"] = extractor_model
+        env["COGTRACE_EXTRACTOR_API_KEY"] = str(extractor_config.get("api_key", ""))
+        env.setdefault("COGTRACE_EXTRACTOR_TIMEOUT", "600")
     env.setdefault("BENCHMARKS_DISABLE_PUBLIC_SKILLS", "1")
     env.setdefault("BENCHMARKS_LIGHT_SYSTEM_PROMPT", "1")
     env.setdefault("BENCHMARKS_SHORT_TASK_PROMPT", "1")
@@ -185,12 +251,19 @@ def main() -> None:
     print("Running:")
     print(" ".join(cmd))
     cogtrace_status = "0" if args.no_cogtrace else "1"
-    print(f"COGTRACE_ONLINE={cogtrace_status} COGTRACE_MODE={args.mode}")
+    print(
+        f"COGTRACE_ONLINE={cogtrace_status} COGTRACE_MODE={args.mode} "
+        f"COGTRACE_CONTEXT_POLICY={args.context_policy} "
+        f"WEAVER_MAX_PARENTS={args.max_parents} "
+        f"WEAVER_ANCESTRY_SIZE={args.ancestry_size}"
+    )
     print(
         "BENCHMARKS_DISABLE_PUBLIC_SKILLS=1 BENCHMARKS_LIGHT_SYSTEM_PROMPT=1 "
         "BENCHMARKS_SHORT_TASK_PROMPT=1"
     )
     if args.dry_run:
+        if runtime_llm_config != llm_config:
+            runtime_llm_config.unlink(missing_ok=True)
         return
     try:
         subprocess.run(cmd, cwd=BENCHMARKS, env=env, check=True)

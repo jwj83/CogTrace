@@ -1,0 +1,21 @@
+diff --git a/openhands-agent-server/openhands/agent_server/docker/build.py b/openhands-agent-server/openhands/agent_server/docker/build.py
+--- a/openhands-agent-server/openhands/agent_server/docker/build.py
++++ b/openhands-agent-server/openhands/agent_server/docker/build.py
+@@ -888,14 +888,16 @@
+     else:
+         # Local/dev builds: prefer local dir cache if
+         # driver supports it; otherwise inline-only.
+-        if driver == "docker-container":
++        if cache_export_mode == "off":
++            logger.info("[build] Cache: BuildKit internal cache only (external local cache disabled)")
++        elif driver == "docker-container":
+             local_cache_dir.mkdir(parents=True, exist_ok=True)
+             cache_args += [
+                 "--cache-from",
+                 f"type=local,src={str(local_cache_dir)}",
+                 "--cache-to",
+-                f"type=local,dest={str(local_cache_dir)},mode=max",
++                f"type=local,dest={str(local_cache_dir)},mode={cache_export_mode}",
+             ]
+             logger.info(
+                 f"[build] Cache: local dir at {local_cache_dir} (driver={driver})"

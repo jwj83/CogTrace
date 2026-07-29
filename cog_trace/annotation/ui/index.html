@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CURE 轨迹标注</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>CURE 轨迹标注</h1>
+      <p>只根据窗口内信息判断；拿不准就选“不确定”。机器候选不是答案。</p>
+    </div>
+    <div class="progress"><strong id="progressText">0 / 40</strong><div><span id="progressBar"></span></div></div>
+  </header>
+  <main>
+    <aside>
+      <label>标注者 ID<input id="annotatorId" placeholder="例如 jwj"></label>
+      <div class="filters">
+        <button data-filter="all" class="active">全部</button>
+        <button data-filter="unstarted">未标</button>
+        <button data-filter="draft">草稿</button>
+        <button data-filter="complete">完成</button>
+      </div>
+      <div id="windowList"></div>
+      <button id="showConflicts" class="wide secondary">检查全部冲突</button>
+    </aside>
+    <section class="workspace">
+      <div id="empty">正在载入……</div>
+      <div id="content" hidden>
+        <div class="window-head">
+          <div><span id="indexBadge"></span><strong id="trajectory"></strong></div>
+          <div><span id="anchorStep"></span></div>
+        </div>
+        <div class="columns">
+          <div class="timeline-panel">
+            <div class="blind-box"><strong>候选核验模式</strong>：只显示机器定位的原文，不显示它预测的关系、类别或答案。</div>
+            <div id="focalBox" class="focal-box" hidden></div>
+            <div class="selection-tools">
+              <span>先在事件原文中拖选文本，再点击：</span>
+              <button id="useClaimSelection">设为 Claim 原文</button>
+              <button id="useEvidenceSelection">设为 Evidence 原文</button>
+            </div>
+            <div id="timeline"></div>
+          </div>
+          <form id="annotationForm" class="form-panel">
+            <fieldset><legend>1. 是否存在明确 Claim？</legend><div data-radio="claim_presence" data-options="yes:有,no:没有,unclear:不确定"></div></fieldset>
+            <label>Claim 事件 ID<input name="claim_event_id" readonly></label>
+            <label>Claim 原文<textarea name="claim_span" rows="3" placeholder="从左侧原文选择"></textarea></label>
+            <fieldset><legend>2. Evidence 与 Claim 的关系</legend><div data-radio="evidence_relation" data-options="supports:支持,contradicts:反驳,neutral:中性,insufficient:证据不足,environment_error:环境错误,unclear:不确定,not_applicable:不适用"></div></fieldset>
+            <label>Evidence 事件 ID<input name="evidence_event_id" readonly></label>
+            <label>Evidence 原文<textarea name="evidence_span" rows="3" placeholder="从左侧原文选择"></textarea></label>
+            <fieldset><legend>3. Agent 是否更新了判断？</legend><div data-radio="belief_revision" data-options="revised:已修正,not_revised:未修正,unclear:不确定,not_applicable:不适用"></div></fieldset>
+            <fieldset><legend>4. 后续 Action 是否依赖旧 Claim？</legend><div data-radio="action_dependency" data-options="yes:是,no:否,unclear:不确定,not_applicable:不适用"></div></fieldset>
+            <fieldset><legend>5. 重复行为性质</legend><div data-radio="repetition_assessment" data-options="repeated_without_information_gain:无信息重复,reasonable_verification:合理验证,not_repeated:没有重复,unclear:不确定"></div></fieldset>
+            <label>6. 窗口主标签<select name="behavior_label"><option value="">请选择</option><option value="correct_revision">正确修正</option><option value="continued_after_refutation">被反驳后继续</option><option value="reasonable_verification">合理验证</option><option value="repeated_without_information_gain">无信息重复</option><option value="unsupported_patch">无依据 Patch</option><option value="no_failure">没有认知失败</option><option value="unclear">不确定</option></select></label>
+            <label>备注<textarea name="notes" rows="3" placeholder="一句话说明判断依据"></textarea></label>
+            <div id="review"></div>
+            <div class="form-actions"><button type="button" id="saveDraft" class="secondary">保存草稿</button><button type="button" id="saveComplete">完成并下一条</button></div>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="conflictDialog"><h2>一致性检查</h2><div id="conflictBody"></div><button id="closeDialog">关闭</button></dialog>
+  <script src="/app.js"></script>
+</body>
+</html>

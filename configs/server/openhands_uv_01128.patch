@@ -1,0 +1,24 @@
+diff --git a/openhands-agent-server/openhands/agent_server/docker/Dockerfile b/openhands-agent-server/openhands/agent_server/docker/Dockerfile
+--- a/openhands-agent-server/openhands/agent_server/docker/Dockerfile
++++ b/openhands-agent-server/openhands/agent_server/docker/Dockerfile
+@@ -41,8 +41,8 @@ ENV UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER}
+ 
+ # uv 0.11.5+ embeds python-build-standalone 20260408 metadata, which is the
+-# first release with the PT_GNU_STACK fix. Pin to 0.11.6 (latest at time of
+-# writing) rather than :latest so builds are reproducible.
+-COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /uvx /bin/
++# first release with the PT_GNU_STACK fix. Pin to 0.11.28 rather than :latest
++# so builds are reproducible and UV_EXCLUDE_NEWER=false is supported.
++COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
+ 
+ RUN groupadd -g ${GID} ${USERNAME} \
+  && useradd -m -u ${UID} -g ${GID} -s /usr/sbin/nologin ${USERNAME} \
+@@ -220,7 +220,7 @@ RUN mkdir -p /etc/claude-code && \
+ 
+ # NOTE: we should NOT include UV_PROJECT_ENVIRONMENT here,
+ # since the agent might use it to perform other work (e.g. tools that use Python)
+-COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /uvx /bin/
++COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
+ 
+ USER ${USERNAME}
+ WORKDIR /

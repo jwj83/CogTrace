@@ -1,0 +1,7 @@
+debug = true
+
+[registry]
+  [registry."docker.io"]
+    mirrors = ["docker.1ms.run"]
+  [registry."ghcr.io"]
+    mirrors = ["ghcr.nju.edu.cn"]

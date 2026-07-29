@@ -12,7 +12,13 @@ upstreams/
 *.key
 **/my.json
 **/.llm_config/
+data/pilot40/raw/
+data/pilot40/*.tgz
 __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.tmp_compare/
+papers/
+*.pdf
+*search*.txt

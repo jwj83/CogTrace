@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +30,8 @@ _GUARD_CREDIT_TYPES = {
     "premature_finish": "premature_finish",
 }
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class CogTraceManager:
@@ -45,6 +49,7 @@ class CogTraceManager:
     contradictions: list[GuardMessage] = field(default_factory=list)
     reminders: list[GuardMessage] = field(default_factory=list)
     _recent_events: deque[NormalizedEvent] = field(default_factory=deque)
+    extraction_audits: list[dict[str, Any]] = field(default_factory=list)
 
     def process_event(self, event: NormalizedEvent | TraceStep | Any) -> ProcessResult:
         normalized = self._normalize(event)
@@ -96,15 +101,16 @@ class CogTraceManager:
             result.extraction_reasons = reasons
             batch_events = self.extraction_policy.pop_buffer()
             if self.extractor is not None:
-                extracted = self.extractor.extract(batch_events)
-                extraction_result = self.ingest_extraction(extracted)
-                result.nodes_added.extend(extraction_result.nodes_added)
-                result.relations_added.extend(extraction_result.relations_added)
-                result.state_transitions.extend(extraction_result.state_transitions)
-                result.credit_events.extend(extraction_result.credit_events)
-                information_changed = information_changed or bool(
-                    extraction_result.nodes_added or extraction_result.relations_added
-                )
+                extracted = self._extract_with_audit(batch_events, reasons)
+                if extracted is not None:
+                    extraction_result = self.ingest_extraction(extracted)
+                    result.nodes_added.extend(extraction_result.nodes_added)
+                    result.relations_added.extend(extraction_result.relations_added)
+                    result.state_transitions.extend(extraction_result.state_transitions)
+                    result.credit_events.extend(extraction_result.credit_events)
+                    information_changed = information_changed or bool(
+                        extraction_result.nodes_added or extraction_result.relations_added
+                    )
 
         if information_changed:
             self.guard_policy.note_information_change()
@@ -125,6 +131,59 @@ class CogTraceManager:
         self.results.append(result)
         return result
 
+    def flush_extraction(self, reason: str = "finalize") -> ProcessResult:
+        """Extract the final partial buffer so short tails are never discarded."""
+        if not self.extraction_policy.has_buffered_events or self.extractor is None:
+            return ProcessResult()
+        events = self.extraction_policy.pop_buffer()
+        batch = self._extract_with_audit(events, [reason])
+        if batch is None:
+            return ProcessResult(extraction_requested=True, extraction_reasons=[reason])
+        result = self.ingest_extraction(batch)
+        result.extraction_requested = True
+        result.extraction_reasons = [reason]
+        self.results.append(result)
+        return result
+
+    def _extract_with_audit(
+        self, events: list[NormalizedEvent], reasons: list[str]
+    ) -> ExtractionBatch | None:
+        started = time.perf_counter()
+        audit: dict[str, Any] = {
+            "reasons": list(reasons),
+            "event_ids": [event.event_id for event in events],
+            "event_count": len(events),
+        }
+        try:
+            existing_nodes = list(self.graph.nodes.values())
+            try:
+                extracted = self.extractor.extract(  # type: ignore[union-attr]
+                    events, existing_nodes=existing_nodes
+                )
+            except TypeError as exc:
+                # Preserve compatibility with simple test/deterministic
+                # extractors that implement the original one-argument API.
+                if "existing_nodes" not in str(exc):
+                    raise
+                extracted = self.extractor.extract(events)  # type: ignore[union-attr]
+            audit.update(
+                {
+                    "raw_response": extracted.raw_response,
+                    "accepted_node_ids": [node.node_id for node in extracted.nodes],
+                    "relation_count": len(extracted.relations),
+                    "abstained_kinds": list(extracted.abstained_kinds),
+                    "validation_errors": list(extracted.validation_errors),
+                }
+            )
+            return extracted
+        except Exception as exc:
+            audit.update({"error_type": type(exc).__name__, "error": str(exc)})
+            logger.exception("Grounded extraction failed; continuing with cheap state only")
+            return None
+        finally:
+            audit["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            self.extraction_audits.append(audit)
+
     def ingest_extraction(self, batch: ExtractionBatch) -> ProcessResult:
         result = ProcessResult()
         id_map: dict[str, str] = {}
@@ -140,7 +199,20 @@ class CogTraceManager:
             relation.evidence_id = id_map.get(relation.evidence_id, relation.evidence_id)
             relation.target_id = id_map.get(relation.target_id, relation.target_id)
             before = len(self.graph.relations)
-            relation_id = self.graph.add_relation(relation)
+            try:
+                relation_id = self.graph.add_relation(relation)
+            except ValueError as exc:
+                # Extractor output is untrusted semantic data.  A malformed
+                # relation must be audited and ignored, never abort an agent
+                # trajectory or discard otherwise valid grounded nodes.
+                error = f"relation rejected during ingest: {exc}"
+                batch.validation_errors.append(error)
+                if self.extraction_audits:
+                    self.extraction_audits[-1].setdefault(
+                        "ingest_validation_errors", []
+                    ).append(error)
+                logger.warning("%s", error)
+                continue
             if len(self.graph.relations) > before:
                 result.relations_added.append(relation_id)
             transition, credit = self.state_machine.apply_relation(self.graph, relation)

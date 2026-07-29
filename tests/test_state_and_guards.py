@@ -71,6 +71,36 @@ def test_environment_error_does_not_refute_claim() -> None:
     assert result.state_transitions == []
 
 
+def test_invalid_relation_fails_open_and_preserves_nodes() -> None:
+    manager = CogTraceManager()
+    event = NormalizedEvent(
+        event_id="thought", step_id=1, type="thought", raw_text="Parser is wrong"
+    )
+    manager.process_event(event)
+    claim = _node(event, "claim", event.raw_text, "candidate")
+    decision = _node(event, "decision", "Inspect parser.py", "planned")
+    claim.node_id = "c1"
+    decision.node_id = "d1"
+    result = manager.ingest_extraction(
+        ExtractionBatch(
+            nodes=[claim, decision],
+            relations=[
+                EvidenceRelation(
+                    evidence_id=claim.node_id,
+                    target_id=decision.node_id,
+                    relation="justifies",
+                    verification="proposed",
+                    verifier_type="semantic",
+                    step_id=1,
+                )
+            ],
+        )
+    )
+    assert len(result.nodes_added) == 2
+    assert result.relations_added == []
+    assert manager.graph.relations == []
+
+
 def test_unsupported_patch_guard_and_block_limit() -> None:
     class NoopExtractor:
         def extract(self, events):
