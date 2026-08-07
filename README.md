@@ -1,5 +1,10 @@
 # CogTrace-B
 
+> Current status and restart guide: [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md)
+> and [`docs/RESEARCH_EXECUTION_PLAN.md`](docs/RESEARCH_EXECUTION_PLAN.md). These
+> documents distinguish implemented infrastructure and preserved artifacts from
+> scientific results that still require human-gold and paired online evaluation.
+
 CogTrace-B maintains an evidence-grounded cognitive state for long-horizon coding
 agents. It links explicit claims to exact trajectory spans and tool evidence, uses
 that state for OpenHands context condensation and guards, and emits auditable
